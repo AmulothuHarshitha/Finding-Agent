@@ -9,17 +9,17 @@ from typing import List, Dict, Any, Optional
 # Disable insecure SSL request warnings
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# Load .env file manually to read GROQ_API_KEY
+# Load .env file manually if present without overriding hosting environment variables
 def load_dotenv():
     env_path = os.path.join(os.path.dirname(__file__), '..', '.env')
     if os.path.exists(env_path):
-        with open(env_path, 'r') as f:
+        with open(env_path, 'r', encoding='utf-8') as f:
             for line in f:
                 line = line.strip()
                 if line and not line.startswith('#') and '=' in line:
                     key, val = line.split('=', 1)
                     val = val.strip().strip('"').strip("'")
-                    os.environ[key.strip()] = val
+                    os.environ.setdefault(key.strip(), val)
 
 load_dotenv()
 
@@ -567,7 +567,7 @@ def run_multi_agent_scrape(
         is_valid_key = True
         
     api_key = raw_api_key if is_valid_key else None
-    key_source = "Override Input" if api_key_override else ("loaded from .env" if is_valid_key else "None/Placeholder")
+    key_source = "Override Input" if api_key_override else ("configured in environment" if is_valid_key else "None/Placeholder")
     
     logs.append(f"[Lead Scraper Agent] 🤖 Initializing Multi-Agent scrape. Groq API Key source: {key_source}")
     

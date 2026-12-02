@@ -1,18 +1,44 @@
 import json
 import os
-from typing import List
+from typing import List, Optional
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 from models import StudentProfile, InternshipOpportunity, RecommendationResponse, EmailAlertRequest
 from agent import get_recommendations
 
 app = FastAPI(title="Campus Agent - Internship Opportunity Finder")
 
+
+def get_allowed_origins() -> List[str]:
+    """Build CORS allowed origins from environment variables with local dev fallbacks."""
+    default_origins = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+    ]
+    env_origins: List[str] = []
+    for var_name in ("ALLOWED_ORIGINS", "FRONTEND_URL"):
+        raw_val = os.environ.get(var_name, "")
+        for origin in raw_val.split(","):
+            cleaned = origin.strip().rstrip("/")
+            if cleaned:
+                env_origins.append(cleaned)
+
+    if "*" in env_origins:
+        return ["*"]
+    if env_origins:
+        return list(dict.fromkeys(env_origins + default_origins))
+    return ["*"]
+
+
 # Enable CORS for the frontend origin
+allowed_origins = get_allowed_origins()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=allowed_origins,
+    allow_credentials=allowed_origins != ["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -20,17 +46,20 @@ app.add_middleware(
 # Load internships from the JSON data file
 INTERNSHIPS_DATA: List[InternshipOpportunity] = []
 
+
+def resolve_internships_json_path() -> str:
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    json_path = os.path.join(base_dir, "..", "data", "internships.json")
+    if not os.path.exists(json_path):
+        json_path = os.path.abspath(os.path.join("data", "internships.json"))
+    return json_path
+
+
 @app.on_event("startup")
 def load_internships():
     global INTERNSHIPS_DATA
-    # Construct the path to data/internships.json
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    json_path = os.path.join(base_dir, "..", "data", "internships.json")
-    
-    if not os.path.exists(json_path):
-        # Fallback if run from a different CWD or relative structure
-        json_path = os.path.abspath(os.path.join("data", "internships.json"))
-        
+    json_path = resolve_internships_json_path()
+
     try:
         with open(json_path, "r", encoding="utf-8") as f:
             raw_data = json.load(f)
@@ -40,16 +69,27 @@ def load_internships():
         print(f"Error loading internships data: {e}")
         raise RuntimeError(f"Could not load internships.json: {e}")
 
+
+@app.get("/")
+def root_health_check():
+    return {
+        "status": "ok",
+        "service": "Campus Agent - Internship Opportunity Finder",
+        "loaded_items": len(INTERNSHIPS_DATA),
+    }
+
+
 @app.post("/api/recommend", response_model=RecommendationResponse)
 def recommend_internships(student: StudentProfile):
     if not INTERNSHIPS_DATA:
         raise HTTPException(status_code=500, detail="Internship opportunities data is not loaded.")
-    
+
     try:
         response = get_recommendations(student, INTERNSHIPS_DATA)
         return response
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error processing recommendations: {str(e)}")
+
 
 @app.get("/api/health")
 def health_check():
@@ -71,8 +111,8 @@ async def parse_resume(file: UploadFile = File(...)):
     from io import BytesIO
     from pypdf import PdfReader
     import re
-    
-    if not file.filename.endswith(".pdf"):
+
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF resumes are supported.")
     
     try:
@@ -117,14 +157,12 @@ def trigger_email_alert(payload: EmailAlertRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to trigger email alert: {str(e)}")
 
-from pydantic import BaseModel
-from typing import Optional, List
-
 class ScrapeRequest(BaseModel):
     selected_companies: List[str]
     custom_url: Optional[str] = None
     student_skills: Optional[List[str]] = None
     api_key: Optional[str] = None
+
 
 @app.post("/api/scrape")
 def scrape_tech_companies(payload: ScrapeRequest):
@@ -140,32 +178,53 @@ def scrape_tech_companies(payload: ScrapeRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to run multi-agent scrape: {str(e)}")
 
+
 @app.post("/api/import-scraped")
 def import_scraped_opportunities(payload: List[InternshipOpportunity]):
-    json_path = os.path.join(os.path.dirname(__file__), '..', 'data', 'internships.json')
+    json_path = resolve_internships_json_path()
     try:
+        existing_keys = {
+            f"{item.title}-{item.organization or ''}" for item in INTERNSHIPS_DATA
+        }
+
         existing_data = []
         if os.path.exists(json_path):
-            with open(json_path, 'r') as f:
+            with open(json_path, "r", encoding="utf-8") as f:
                 existing_data = json.load(f)
-        
-        existing_keys = {f"{item['title']}-{item.get('organization', '')}" for item in existing_data}
-        
+            for item in existing_data:
+                existing_keys.add(f"{item['title']}-{item.get('organization', '')}")
+        else:
+            existing_data = [
+                item.model_dump() if hasattr(item, "model_dump") else item.dict()
+                for item in INTERNSHIPS_DATA
+            ]
+
         imported_count = 0
         for item in payload:
             key = f"{item.title}-{item.organization or ''}"
             if key not in existing_keys:
-                existing_data.append(item.dict())
+                item_dict = item.model_dump() if hasattr(item, "model_dump") else item.dict()
+                existing_data.append(item_dict)
+                INTERNSHIPS_DATA.append(item)
                 existing_keys.add(key)
                 imported_count += 1
-                
-        with open(json_path, 'w') as f:
-            json.dump(existing_data, f, indent=2)
-            
+
+        persisted_to_disk = False
+        try:
+            os.makedirs(os.path.dirname(json_path), exist_ok=True)
+            with open(json_path, "w", encoding="utf-8") as f:
+                json.dump(existing_data, f, indent=2)
+            persisted_to_disk = True
+        except OSError as disk_err:
+            # Cloud hosts may use temporary/read-only filesystems; keep in-memory sync active
+            print(f"Warning: could not persist imported opportunities to disk: {disk_err}")
+
         return {
             "status": "success",
+            "imported_count": imported_count,
+            "total_loaded": len(INTERNSHIPS_DATA),
+            "persisted_to_disk": persisted_to_disk,
             "message": f"Successfully imported {imported_count} new scraped opportunities into the finder pool!"
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to import opportunities: {str(e)}")
-# Trigger reload after fixing null variables in fallback dataset

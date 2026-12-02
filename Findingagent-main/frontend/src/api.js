@@ -1,4 +1,6 @@
-const API_BASE_URL = 'http://127.0.0.1:8000/api';
+const rawApiUrl = (import.meta.env.VITE_API_URL || '').trim();
+const baseOrigin = (rawApiUrl || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+const API_BASE_URL = baseOrigin.endsWith('/api') ? baseOrigin : `${baseOrigin}/api`;
 
 export async function getRecommendations(studentProfile) {
   const response = await fetch(`${API_BASE_URL}/recommend`, {

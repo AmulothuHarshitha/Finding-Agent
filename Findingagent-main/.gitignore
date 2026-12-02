@@ -33,4 +33,9 @@ Thumbs.db
 # Environments
 .env
 
+# Generated logs and alert outputs
+*.log
+data/last_alert_email.txt
+**/last_alert_email.txt
+
 *.zip

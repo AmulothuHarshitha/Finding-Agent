@@ -1,13 +1,25 @@
 import smtplib
 import os
+import tempfile
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
+
+def _parse_smtp_port() -> int:
+    raw_port = os.environ.get("SMTP_PORT", "").strip()
+    if not raw_port:
+        return 587
+    try:
+        return int(raw_port)
+    except ValueError:
+        return 587
+
+
 # SMTP Configurations from environment variables
-SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
-SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
-SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "")
-SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")  # App password
+SMTP_SERVER = (os.environ.get("SMTP_SERVER") or "smtp.gmail.com").strip()
+SMTP_PORT = _parse_smtp_port()
+SMTP_USERNAME = (os.environ.get("SMTP_USERNAME") or "").strip()
+SMTP_PASSWORD = (os.environ.get("SMTP_PASSWORD") or "").strip()  # App password
 
 def send_deadline_alert(recipient_email: str, job_title: str, deadline: str, organization: str) -> dict:
     """
@@ -34,20 +46,30 @@ Best regards,
 Campus Placement Cell Agent
 """
 
-    # Determine directory paths
+    # Determine directory paths (fallback to temp dir on read-only/ephemeral cloud filesystems)
     base_dir = os.path.dirname(os.path.abspath(__file__))
     debug_dir = os.path.abspath(os.path.join(base_dir, "..", "data"))
-    os.makedirs(debug_dir, exist_ok=True)
     debug_file_path = os.path.join(debug_dir, "last_alert_email.txt")
-    
+
     email_content = f"To: {recipient_email}\nSubject: {subject}\n\n{body}"
-    
+    logged_to_file = False
+
     try:
+        os.makedirs(debug_dir, exist_ok=True)
         with open(debug_file_path, "w", encoding="utf-8") as f:
             f.write(email_content)
+        logged_to_file = True
         print(f"Demo Mode: Email logged to {debug_file_path}")
-    except Exception as e:
-        print(f"Failed to write mock email to file: {e}")
+    except OSError:
+        try:
+            debug_file_path = os.path.join(tempfile.gettempdir(), "last_alert_email.txt")
+            with open(debug_file_path, "w", encoding="utf-8") as f:
+                f.write(email_content)
+            logged_to_file = True
+            print(f"Demo Mode: Email logged to temp path {debug_file_path}")
+        except Exception as e:
+            debug_file_path = ""
+            print(f"Failed to write mock email to file: {e}")
 
     # If SMTP Username and SMTP Password are set, attempt real sending
     if SMTP_USERNAME and SMTP_PASSWORD:
@@ -67,6 +89,7 @@ Campus Placement Cell Agent
                 "status": "sent",
                 "message": f"Real email alert successfully sent to {recipient_email} via SMTP.",
                 "file_path": debug_file_path,
+                "logged_to_file": logged_to_file,
                 "email_preview": email_content
             }
         except Exception as e:
@@ -74,12 +97,14 @@ Campus Placement Cell Agent
                 "status": "failed_smtp",
                 "message": f"Failed to send email via SMTP ({e}). Fallback to logging successful.",
                 "file_path": debug_file_path,
+                "logged_to_file": logged_to_file,
                 "email_preview": email_content
             }
     else:
         return {
             "status": "simulated",
-            "message": f"Email alert simulated successfully! Saved local log to data/last_alert_email.txt.",
+            "message": "Email alert simulated successfully! Preview generated (configure SMTP credentials for live email delivery).",
             "file_path": debug_file_path,
+            "logged_to_file": logged_to_file,
             "email_preview": email_content
         }
