@@ -398,7 +398,7 @@ Interactive OpenAPI documentation is available at **`/docs`** (e.g., `https://fi
 |---|---|---|---|
 | **Frontend** | **Vercel** | [https://finding-agent.vercel.app](https://finding-agent.vercel.app) | Root Directory: `Findingagent-main/frontend`, Build: `npm run build`, Output: `dist`, Env: `VITE_API_URL=https://finding-agent-backend.onrender.com` |
 | **Backend** | **Render** | [https://finding-agent-backend.onrender.com](https://finding-agent-backend.onrender.com) | Root Directory: `Findingagent-main`, Build: `pip install -r backend/requirements.txt`, Start: `cd backend && uvicorn main:app --host 0.0.0.0 --port $PORT` |
-| **Health Endpoint** | **Render** | [https://finding-agent-backend.onrender.com/api/health](https://finding-agent-backend.onrender.com/api/health) | Returns service readiness and loaded internship count |
+| **live demo** | **Render** | [https://finding-agent.vercel.app) | live demo |
 
 - The React frontend communicates directly with the FastAPI backend over HTTPS REST endpoints.
 - Production CORS on Render explicitly permits `https://finding-agent.vercel.app` (configured via `FRONTEND_URL`) alongside local development origins while rejecting unauthorized origins.
