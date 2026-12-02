@@ -11,8 +11,9 @@ app = FastAPI(title="Campus Agent - Internship Opportunity Finder")
 
 
 def get_allowed_origins() -> List[str]:
-    """Build CORS allowed origins from environment variables with local dev fallbacks."""
+    """Build CORS allowed origins from environment variables with production and local dev defaults."""
     default_origins = [
+        "https://finding-agent.vercel.app",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "http://localhost:4173",
@@ -23,14 +24,10 @@ def get_allowed_origins() -> List[str]:
         raw_val = os.environ.get(var_name, "")
         for origin in raw_val.split(","):
             cleaned = origin.strip().rstrip("/")
-            if cleaned:
+            if cleaned and cleaned != "*":
                 env_origins.append(cleaned)
 
-    if "*" in env_origins:
-        return ["*"]
-    if env_origins:
-        return list(dict.fromkeys(env_origins + default_origins))
-    return ["*"]
+    return list(dict.fromkeys(env_origins + default_origins))
 
 
 # Enable CORS for the frontend origin
@@ -38,7 +35,7 @@ allowed_origins = get_allowed_origins()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
-    allow_credentials=allowed_origins != ["*"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
